@@ -512,19 +512,29 @@ class Agent {
 		var pending = captures.filter(item -> item.window == target);
 		if (pending.length == 0) return;
 		captures = captures.filter(item -> item.window != target);
-		var result:Dynamic = null, failure:AgentError = null;
-		try {
+		var finish = (result:Dynamic, failure:Null<AgentError>) -> {
+			for (item in pending) failure != null ? fail(item.request, failure) : ok(item.request, result);
+		};
+		var guard = (run:Void->Void) -> {
+			try {
+				run();
+			} catch (error:AgentError) {
+				finish(null, error);
+			} catch (error:Dynamic) {
+				finish(null, new AgentError(500, "internal", Std.string(error)));
+			}
+		};
+		guard(() -> {
 			requireView(target);
-			var image = readFramebuffer(target);
-			if (image == null) throw new AgentError(503, "unavailable", "This window's renderer cannot be read back; set LimeAgent.capture.");
-			drawOverlays(target, image);
-			result = encode(image, target);
-		} catch (error:AgentError) {
-			failure = error;
-		} catch (error:Dynamic) {
-			failure = new AgentError(500, "internal", Std.string(error));
-		}
-		for (item in pending) failure != null ? fail(item.request, failure) : ok(item.request, result);
+			// bgfx answers a frame or two later, so the requests are finished from the callback.
+			readFramebuffer(target, image -> guard(() -> {
+				// The app may have turned sensitive while the frame was on its way.
+				requireView(target);
+				if (image == null) throw new AgentError(503, "unavailable", "This window's renderer cannot be read back; set LimeAgent.capture.");
+				drawOverlays(target, image);
+				finish(encode(image, target), null);
+			}));
+		});
 	}
 
 	/** The app's native views over `target` (`LimeAgent.addOverlay`), drawn onto its framebuffer's image. */
@@ -543,29 +553,19 @@ class Agent {
 		}
 	}
 
-	static function readFramebuffer(target:Window):Null<Image> {
-		var image:Image;
-		switch target.context.type {
-			case OPENGL, OPENGLES, WEBGL:
-				// The app may have left an offscreen framebuffer bound; read the window's own.
-				var gl = target.context.webgl;
-				var bound = gl.getParameter(gl.FRAMEBUFFER_BINDING);
-				gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-				image = target.readPixels();
-				gl.bindFramebuffer(gl.FRAMEBUFFER, bound);
-			default:
-				image = target.readPixels();
-		}
-		if (image == null) return null;
-		// Framebuffer alpha is whatever the last clear left; the window itself is opaque.
-		// `data`, not `buffer.data`: a web capture is a canvas until its pixels are asked for.
-		var data = image.data;
-		var i = 3;
-		while (i < data.length) {
-			data[i] = 255;
-			i += 4;
-		}
-		return image;
+	static function readFramebuffer(target:Window, done:Null<Image>->Void):Void {
+		target.readPixelsAsync(image -> {
+			if (image != null) {
+				// Framebuffer alpha is whatever the last clear left; the window itself is opaque.
+				var data = image.data;
+				var i = 3;
+				while (i < data.length) {
+					data[i] = 255;
+					i += 4;
+				}
+			}
+			done(image);
+		});
 	}
 
 	static function pumpCaptures():Void {

@@ -111,7 +111,7 @@ class Audio {
 				paused: entry.paused,
 				positionMs: read(() -> source.currentTime, 0),
 				lengthMs: read(() -> source.length, 0),
-				loops: read(() -> source.loops, 0),
+				loops: read(() -> source.loop, false) ? -1 : 0,
 				gain: round(gain),
 				pitch: round(pitch)
 			};
@@ -312,11 +312,10 @@ class Audio {
 		if (buffer == null || buffer.data == null || buffer.channels <= 0 || buffer.sampleRate <= 0) return null;
 		var bytes = sampleBytes(buffer);
 		if (bytes == 0) return null;
-		var frames = Std.int(buffer.data.length / (bytes * buffer.channels));
+		var frames = Std.int(buffer.data.byteLength / (bytes * buffer.channels));
 		var pitch = read(() -> source.pitch, 1.0);
 		if (!(pitch > 0)) pitch = 1;
-		// Lime's offset and current time are both milliseconds.
-		var cursor = Math.round((source.offset + read(() -> source.currentTime, 0)) * buffer.sampleRate / 1000);
+		var cursor = Math.round(read(() -> source.currentTime, 0) * buffer.sampleRate / 1000);
 		var count = Std.int(Math.max(1, Math.round(windowMs * buffer.sampleRate * pitch / 1000)));
 		var start = Std.int(Math.max(0, Math.min(cursor, frames) - count));
 		if (start + count > frames) count = frames - start;
@@ -350,7 +349,7 @@ class Audio {
 		var bytes = sampleBytes(buffer);
 		var o = (frame * buffer.channels + channel) * bytes;
 		return switch bytes {
-			// 8-bit PCM is unsigned; 16 and 24-bit are signed little-endian; 32-bit is float, as Lime hands it to OpenAL
+			// 8-bit PCM is unsigned; 16 and 24-bit are signed little-endian; 32-bit is float or signed, as the buffer's format says
 			case 1: (byte(buffer, o) - 128) / 128.0;
 			case 2:
 				var v = byte(buffer, o) | (byte(buffer, o + 1) << 8);
@@ -358,13 +357,15 @@ class Audio {
 			case 3:
 				var v = byte(buffer, o) | (byte(buffer, o + 1) << 8) | (byte(buffer, o + 2) << 16);
 				(v >= 0x800000 ? v - 0x1000000 : v) / 8388608.0;
+			case 4 if (buffer.format == S32):
+				(byte(buffer, o) | (byte(buffer, o + 1) << 8) | (byte(buffer, o + 2) << 16) | (byte(buffer, o + 3) << 24)) / 2147483648.0;
 			default: haxe.io.FPHelper.i32ToFloat(byte(buffer, o) | (byte(buffer, o + 1) << 8) | (byte(buffer, o + 2) << 16) | (byte(buffer, o + 3) << 24));
 		}
 	}
 
 	/** As an `Int`: `UInt8Array` reads `UInt`, whose arithmetic would make a negative sample a huge positive one. */
 	static inline function byte(buffer:AudioBuffer, index:Int):Int {
-		return buffer.data[index];
+		return buffer.data.buffer.get(buffer.data.byteOffset + index);
 	}
 
 	static function sampleBytes(buffer:AudioBuffer):Int {
