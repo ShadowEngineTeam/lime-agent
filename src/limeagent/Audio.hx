@@ -130,9 +130,15 @@ class Audio {
 			else {
 				playing++;
 				var range = window(source, windowMs);
-				if (range == null) {
+				if (range == null && buffer != null && buffer.data == null) {
+					// Streamed: no samples to read, so take what the mixer measured on the source (after gain).
+					var peak = read(() -> Math.max(source.getPeak(0), source.getPeak(1)), 0.0);
+					voice.level = level(peak, peak);
+					voice.peakOnly = true;
+					unmeasured++;
+				} else if (range == null) {
 					voice.level = null;
-					voice.unmeasured = buffer == null ? "no buffer" : buffer.data == null ? "streamed: no decoded samples to read" : "unsupported sample format";
+					voice.unmeasured = buffer == null ? "no buffer" : "unsupported sample format";
 					unmeasured++;
 				} else {
 					voice.level = measure(buffer, range.start, range.count, gain, range.step, left, right);

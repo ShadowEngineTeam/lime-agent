@@ -577,6 +577,7 @@ class Tools {
 			if (voice.volume != null) line += ' (volume ${fixed(voice.volume)})';
 			if (voice.pitch != 1) line += ', pitch ${fixed(voice.pitch)}';
 			line += ": " + (sampled ? overall(voice.over) : voice.level == null ? 'level unknown (${voice.unmeasured})' : level(voice.level));
+			if (voice.peakOnly == true) line += " (streamed: peak only)";
 			lines.push(line);
 		}
 		if (voices.length == 0) lines.push("  Nothing is playing or paused.");

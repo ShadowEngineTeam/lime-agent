@@ -59,7 +59,7 @@ class Agent {
 	static var frame = 0;
 	static var registryPath:Null<String>;
 	static var adapters:Array<Adapter> = [];
-	static var captures:Array<{request:Request, deadline:Float, window:Window}> = [];
+	static var captures:Array<{request:Request, deadline:Float, window:Window, ?reading:Bool}> = [];
 	static var inputs:Array<{request:Request, events:Array<Dynamic>, next:Int, settle:Int, window:Window}> = [];
 	/**
 		Sends queued input at the start of each frame. Lime runs timers before it dispatches `onUpdate`, which is where a
@@ -509,10 +509,12 @@ class Agent {
 	/** Lowest priority on each window's `onRender`: the frame is drawn and not yet presented. */
 	static function render(target:Window):Void {
 		if (captures.length == 0) return;
-		var pending = captures.filter(item -> item.window == target);
+		var pending = captures.filter(item -> item.window == target && item.reading != true);
 		if (pending.length == 0) return;
-		captures = captures.filter(item -> item.window != target);
+		// They stay queued while the pixels are read, so the deadline still answers them if no callback comes.
+		for (item in pending) item.reading = true;
 		var finish = (result:Dynamic, failure:Null<AgentError>) -> {
+			captures = captures.filter(item -> pending.indexOf(item) < 0);
 			for (item in pending) failure != null ? fail(item.request, failure) : ok(item.request, result);
 		};
 		var guard = (run:Void->Void) -> {
@@ -578,7 +580,7 @@ class Agent {
 			} else if (now > item.deadline) {
 				captures.remove(item);
 				fail(item.request, new AgentError(503, "unavailable", "The app did not render a frame within 3 seconds."));
-			} else requestRender(item.window);
+			} else if (item.reading != true) requestRender(item.window);
 		}
 	}
 
